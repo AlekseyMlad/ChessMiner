@@ -1,0 +1,10 @@
+# Служебные файлы {do}aid
+.doaid/
+
+# ОС
+Thumbs.db
+.DS_Store
+
+# Локальные инструменты
+node_modules/
+*.log

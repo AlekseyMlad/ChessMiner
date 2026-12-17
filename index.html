@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Шахматы · Минёр и сапёр</title>
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <h1>Шахматы&nbsp;·&nbsp;минёр и сапёр</h1>
+      <div id="controls">
+        <button id="btnMultiplayer">🌐 Играть онлайн</button>
+        <button id="btnNewGame">Новая партия</button>
+        <button id="btnUndo">↩ Отменить ход</button>
+      </div>
+    </header>
+
+    <div id="layout">
+      <div id="mainCol">
+        <div id="banner">
+          <span id="statusText">Настройка партии…</span>
+          <span id="statusSide"></span>
+        </div>
+        <div id="boardWrap">
+          <div id="actionBar"></div>
+          <div id="board"></div>
+        </div>
+      </div>
+
+      <aside id="panelWrap">
+        <section id="panelOnline" class="panel">
+          <h2>Онлайн-игра</h2>
+          <div id="netStatus" class="hint">P2P: без сервера, играйте вдвоём. Создайте комнату или подключитесь по коду.</div>
+          <div id="netControls" class="netControls"></div>
+        </section>
+
+        <section id="panelSetup" class="panel">
+          <h2>Подготовка</h2>
+          <p class="hint">Перед началом партии каждой стороне нужно назначить две роли и поставить мину.</p>
+          <div id="rolesInfo" class="rolesInfo"></div>
+          <div class="hint small">
+            <b>Минёр</b> — дойдя до своей мины, активирует её (это бесплатный ход).<br>
+            <b>Сапёр</b> — встав на чужую активированную мину, обезвредит её. Мина ставится на пустую клетку.
+          </div>
+        </section>
+
+        <section id="panelGame" class="panel">
+          <h2>Ход</h2>
+          <div id="moveLog"></div>
+        </section>
+
+        <section id="panelRules" class="panel">
+          <h2>Правила</h2>
+          <div class="rules">
+            <p><b>Подготовка.</b> Перед партией каждый игрок выбирает две свои фигуры — <b>минёра</b> и <b>сапёра</b> — и клетку, где стоит его <b>мина</b> (ставится на пустую клетку, в начале она не активирована).</p>
+            <p><b>Минёр.</b> Не носит мину с собой. Когда минёр своим обычным ходом приходит на клетку своей мины, он её <b>активирует</b> — это не расходует дополнительный ход.</p>
+            <p><b>Взрыв.</b> Если на <b>активированную</b> чужую мину встаёт вражеская фигура (не сапёр) — она погибает. Если фигура сделала это, защищая своего короля от шаха, противник получает ещё один ход.</p>
+            <p><b>Сапёр.</b> Если на активированную чужую мину встаёт сапёр — он её <b>обезвреживает</b> (обычный ход, мина снимается).</p>
+            <p><b>Король.</b> Если на активированную чужую мину попадает король — партия сразу окончена, побеждает владелец мины.</p>
+            <p>Подрыв собственной мины невозможен; ходы, оставляющие короля под шахом, запрещены.</p>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <div id="choiceOverlay" class="overlay">
+    <div class="overlayCard" id="choiceCard"></div>
+  </div>
+
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="js/chess.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/net.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
