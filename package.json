@@ -1,0 +1,27 @@
+{
+  "name": "chessminer",
+  "version": "1.0.0",
+  "description": "Веб-шахматы с особыми ролями и минами. Чистый HTML/CSS/JS — без сервера и сборки. Можно играть вдвоём локально или онлайн (P2P через PeerJS) на GitHub Pages.",
+  "main": "index.js",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "server": "node server.js",
+    "test": "node test/test_logic.js && node test/test_net.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AlekseyMlad/ChessMiner.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/AlekseyMlad/ChessMiner/issues"
+  },
+  "homepage": "https://github.com/AlekseyMlad/ChessMiner#readme",
+  "dependencies": {
+    "peer": "^1.0.2"
+  }
+}

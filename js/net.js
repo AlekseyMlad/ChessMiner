@@ -19,8 +19,29 @@
     START: "start",     // хост сообщает, что партия началась
   };
 
+  // Конфигурация собственного сигнального сервера по умолчанию.
+  // Сервер запускается командой `node server.js` (порт по умолчанию 9000), путь /peerjs.
+  const DEFAULT_CONFIG = {
+    host: "localhost",
+    port: 9000,
+    path: "/peerjs",
+    secure: false,
+    sameHost: true,   // если true, берём window.location.hostname вместо host
+  };
+
+  function resolveConfig(override) {
+    const base = (override && (override.host || override.port || override.path))
+      ? Object.assign({}, DEFAULT_CONFIG, override)
+      : Object.assign({}, DEFAULT_CONFIG);
+    if (base.sameHost && typeof window !== "undefined" && window.location && window.location.hostname) {
+      base.host = window.location.hostname;
+    }
+    return base;
+  }
+
   // peer id хоста (для гостя, чтобы подключиться). Если задан - это гость.
-  function Net() {
+  // config: { host, port, path, secure } - адрес собственного сигнального сервера.
+  function Net(config) {
     this.peer = null;
     this.conn = null;
     this.isHost = false;
@@ -28,7 +49,21 @@
     this._handlers = {};    // { event: [callbacks] }
     this.connected = false;
     this.remoteName = null;
+    this.config = resolveConfig(config);
   }
+
+  // Вернуть ключ конфигурации PeerJS для клиента (или null для облака PeerJS).
+  Net.prototype.peerOptions = function () {
+    const c = this.config;
+    if (!c) return null;
+    return {
+      host: c.host,
+      port: Number(c.port) || 9000,
+      path: c.path || "/peerjs",
+      secure: !!c.secure,
+      debug: 1,
+    };
+  };
 
   function generateRoomId() {
     // короткий читаемый код комнаты
@@ -50,7 +85,8 @@
   Net.prototype.startHost = function () {
     this.isHost = true;
     const self = this;
-    this.peer = new Peer(this.peerId, { debug: 1 });
+    const opts = this.peerOptions();
+    this.peer = new Peer(this.peerId, opts || { debug: 1 });
     this.peer.on("open", (id) => { self.emit("ready", { id: id, isHost: true }); });
     this.peer.on("connection", (conn) => {
       if (self.conn) { try { conn.close(); } catch (e) {} return; } // уже есть гость
@@ -69,7 +105,8 @@
     this.isHost = false;
     this.peerId = roomId;
     const self = this;
-    this.peer = new Peer({ debug: 1 });
+    const opts = this.peerOptions();
+    this.peer = new Peer(opts || { debug: 1 });
     this.peer.on("open", () => {
       // подключаемся к хосту (ID хоста = roomId)
       self.peer.on("error", (err) => { self.emit("error", { code: err.type, message: err.message }); });
@@ -120,5 +157,5 @@
     this.connected = false;
   };
 
-  global.ChessNet = { Net: Net, MSG: MSG };
+  global.ChessNet = { Net: Net, MSG: MSG, DEFAULT_CONFIG: DEFAULT_CONFIG, resolveConfig: resolveConfig };
 })(typeof window !== "undefined" ? window : globalThis);

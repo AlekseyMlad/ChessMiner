@@ -426,12 +426,14 @@
     const box = document.getElementById("netControls");
     const st = document.getElementById("netStatus");
     if (!online) {
+      const cfg = window.ChessNet && window.ChessNet.DEFAULT_CONFIG ? window.ChessNet.DEFAULT_CONFIG : { host: "localhost", port: 9000 };
       box.innerHTML = `
         <div class="row"><button class="primary" id="btnHost">Создать комнату</button></div>
         <div class="row">или введите код комнаты:
           <input type="text" id="joinRoom" placeholder="код" maxlength="40" />
           <button id="btnJoin">Подключиться</button>
-        </div>`;
+        </div>
+        <div class="hint small">Сигнальный сервер: <b>${cfg.host}:${cfg.port}${cfg.path || "/peerjs"}</b></div>`;
       document.getElementById("btnHost").addEventListener("click", () => startOnlineHost());
       document.getElementById("btnJoin").addEventListener("click", () => {
         const code = document.getElementById("joinRoom").value.trim();
