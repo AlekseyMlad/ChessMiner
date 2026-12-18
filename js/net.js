@@ -8,15 +8,15 @@
   const MSG = {
     HELLO: "hello",        // гость представляется хосту
     STATE: "state",        // полное состояние игры (сериализованный Game)
-    ROLE: "role",          // назначение роли в setup
-    MINE: "mine",          // выбор клетки мины в setup
     MOVE: "move",          // ход (from, to, promotion)
     UNDO: "undo",
     RESTART: "restart",
     RESIGN: "resign",
     CHAT: "chat",
-    SETUP: "setup",     // гость сообщает свой выбор (роли + мина)
-    START: "start",     // хост сообщает, что партия началась
+    SETUP: "setup",        // игрок сообщает свой скрытый выбор (роли + клетка мины)
+    READY: "ready",        // игрок нажал «Готов»
+    START: "start",        // хост сообщает, что партия началась
+    COLOR: "color",        // распределение цветов
   };
 
   // Конфигурация собственного сигнального сервера по умолчанию.
@@ -130,15 +130,15 @@
     const evMap = {
       [MSG.HELLO]: "hello",
       [MSG.STATE]: "state",
-      [MSG.ROLE]: "role",
-      [MSG.MINE]: "mine",
       [MSG.MOVE]: "move",
       [MSG.UNDO]: "undo",
       [MSG.RESTART]: "restart",
       [MSG.RESIGN]: "resign",
       [MSG.CHAT]: "chat",
       [MSG.SETUP]: "setup",
+      [MSG.READY]: "peer-ready",
       [MSG.START]: "start",
+      [MSG.COLOR]: "color",
     };
     const evt = evMap[data.t];
     if (evt) this.emit(evt, data);

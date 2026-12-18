@@ -10,30 +10,32 @@
 
   // ---- Состояние интерфейса ----
   let game = new Game();
-  let phase = "setup"; // setup | playing | over
-  let setup = { side: WHITE, stage: "miner" }; // stage: miner | sapper | mineSquare
+  let phase = "lobby";      // lobby | setup | playing | over
   let selected = null;         // {file, rank}
   let legalTargets = [];       // [{to, move, capture}]
-  let aiColor = BLACK;         // кто играет за ИИ (BLACK), null - вдвоём
+  let aiColor = null;          // null - без ИИ
   let snapshotStack = [];      // для Undo
   let pendingPromotion = null; // {from, to, move}
 
   // ---- Сетевая игра ----
-  let net = null;              // экземпляр ChessNet.Net
+  let net = null;
   let netRole = null;          // host | guest | null
   let myColor = null;          // цвет текущего локального игрока w|b
   let netPeerId = null;        // id комнаты
-  let guestSetup = null;       // выбор гостя {side, mineSquare, roles} в setup
-  let guestPlayerColor = BLACK; // гость играет чёрными
-  let movedByRemote = false;
+  let mySetup = null;          // {minerId, sapperId, mineSquare:{file,rank}}
+  let oppSetup = null;         // скрытый выбор соперника (получен по сети)
+  let oppReady = false;        // соперник нажал «Готов»
+  let iAmReady = false;        // я нажал «Готов»
+  let myTurnAssigned = false;
 
-  // ---- Глифы фигур (Unicode) ----
+  // ---- Глифы фигур (резерв, если SVG недоступен) ----
   const GLYPH = {
     w: { k: "\u2654", q: "\u2655", r: "\u2656", b: "\u2657", n: "\u2658", p: "\u2659" },
     b: { k: "\u265A", q: "\u265B", r: "\u265C", b: "\u265D", n: "\u265E", p: "\u265F" },
   };
   const NAME = { k: "Король", q: "Ферзь", r: "Ладья", b: "Слон", n: "Конь", p: "Пешка" };
   const SIDE_NAME = { w: "Белые", b: "Чёрные" };
+  function opposite(c) { return c === WHITE ? BLACK : WHITE; }
 
   const boardEl = document.getElementById("board");
   const statusText = document.getElementById("statusText");
@@ -45,59 +47,143 @@
   const btnNewGame = document.getElementById("btnNewGame");
   const btnUndo = document.getElementById("btnUndo");
 
-  // ================= Настройка (локальная партия) =================
-  function startSetup() {
-    disconnect();
-    game = new Game();
-    phase = "setup";
-    setup = { side: WHITE, stage: "miner" };
-    selected = null;
-    legalTargets = [];
-    snapshotStack = [];
-    setStatus("Подготовка", "Белые выбирают минёра");
-    renderBoard();
-    setupNextPick();
+  function pieceSvg(color, type) {
+    if (window.ChessPieces && window.ChessPieces.svg) return window.ChessPieces.svg(color, type);
+    return "";
   }
 
-  function setupNextPick() {
-    const side = setup.side;
-    const stage = setup.stage;
+  // ================= Экран комнаты =================
+  function showLobby() {
+    phase = "lobby";
+    selected = null; legalTargets = [];
+    setStatus("Онлайн-шахматы", "Создайте комнату или подключитесь по коду");
+    renderNetPanel();
+    renderBoard();
+  }
 
-    if (stage === "miner") {
-      showPicker({
-        title: `${SIDE_NAME[side]} — выберите фигуру`,
-        sub: "Кто будет минёром? Минёр активирует свою мину, дойдя до неё.",
-        side: side,
-        onPick: (id) => {
-          game.assignRole(side, ROLES.MINER, id);
-          setup.stage = "sapper";
-          setupNextPick();
-        },
-      });
-    } else if (stage === "sapper") {
-      showPicker({
-        title: `${SIDE_NAME[side]} — выберите фигуру`,
-        sub: "Кто будет сапёром? Сапёр обезвреживает чужую активированную мину, встав на неё.",
-        side: side,
-        onPick: (id) => {
-          game.assignRole(side, ROLES.SAPPER, id);
-          setup.stage = "mineSquare";
-          setupNextPick();
-        },
-      });
-    } else if (stage === "mineSquare") {
-      showMineSquarePicker(side, (f, r) => {
-        const res = game.placeMineSetup(side, f, r);
-        if (!res.ok) { setStatus("Нельзя поставить мину", res.reason); return; }
-        if (side === WHITE) {
-          setup = { side: BLACK, stage: "miner" };
-          renderBoard();
-          setupNextPick();
-        } else {
-          beginPlay();
-        }
-      });
+  // Пока ничего не делаем — всё через панель онлайн. Партия локальная (вдвоём на одном экране) доступна
+  // отдельно при нажатии «Новая партия» без сети.
+
+  // ================= Настройка своей стороны (скрытая) =================
+  function startOwnSetup() {
+    phase = "setup";
+    game = new Game();
+    mySetup = { minerId: null, sapperId: null, mineSquare: null };
+    oppReady = false;
+    iAmReady = false;
+    setStatus("Выбор ролей", "\u2605 Вы выбираете ТОЛЬКО свои фигуры. Соперник не видит ваш выбор.");
+    renderBoard();
+    ownSetupPickMiner();
+  }
+
+  function ownSetupPickMiner() {
+    showPicker({
+      title: "Кто будет минёром?",
+      sub: "Минёр активирует свою мину, дойдя до неё. Вы видите только свою сторону.",
+      side: myColor,
+      showOnlyMine: true,
+      onPick: (id) => {
+        if (myColor === WHITE) game.assignRole(WHITE, ROLES.MINER, id);
+        else game.assignRole(BLACK, ROLES.MINER, id);
+        mySetup.minerId = id;
+        ownSetupPickSapper();
+      },
+    });
+  }
+
+  function ownSetupPickSapper() {
+    showPicker({
+      title: "Кто будет сапёром?",
+      sub: "Сапёр обезвреживает чужую активированную мину, встав на неё. Вы выбираете за себя.",
+      side: myColor,
+      showOnlyMine: true,
+      onPick: (id) => {
+        if (myColor === WHITE) game.assignRole(WHITE, ROLES.SAPPER, id);
+        else game.assignRole(BLACK, ROLES.SAPPER, id);
+        mySetup.sapperId = id;
+        ownSetupPickMine();
+      },
+    });
+  }
+
+  function ownSetupPickMine() {
+    showMineSquarePicker(myColor, (f, r) => {
+      if (myColor === WHITE) game.placeMineSetup(WHITE, f, r);
+      else game.placeMineSetup(BLACK, f, r);
+      mySetup.mineSquare = { file: f, rank: r };
+      choiceOverlay.classList.remove("open");
+      renderBoard();
+      showReadyButton();
+    });
+  }
+
+  function showReadyButton() {
+    const bar = document.getElementById("actionBar");
+    bar.innerHTML = "";
+    const btn = document.createElement("button");
+    btn.className = "primary readyBtn";
+    btn.textContent = "\u2713 Готов";
+    btn.addEventListener("click", onReadyPress);
+    bar.appendChild(btn);
+  }
+
+  function onReadyPress() {
+    if (netRole === "host") {
+      iAmReady = true;
+      // Хост шлёт свой выбор гостю (тот его не отображает, но хранит для юзабилити) и ждёт готовность гостя.
+      net.send({ t: MSG.SETUP, color: myColor, minerId: mySetup.minerId, sapperId: mySetup.sapperId, mine: mySetup.mineSquare });
+      setStatus("Выбор ролей", "\u2713 Готовы. Ожидаем готовности соперника…");
+      hideReadyButton();
+      if (oppReady) tryStartGame();
+    } else {
+      net.send({ t: MSG.SETUP, color: myColor, minerId: mySetup.minerId, sapperId: mySetup.sapperId, mine: mySetup.mineSquare });
+      net.send({ t: MSG.READY });
+      iAmReady = true;
+      setStatus("Выбор ролей", "\u2713 Готовы. Ожидаем готовности хоста…");
+      hideReadyButton();
     }
+  }
+
+  function hideReadyButton() {
+    const bar = document.getElementById("actionBar");
+    bar.innerHTML = "";
+  }
+
+  function tryStartGame() {
+    if (netRole !== "host") return;
+    if (!iAmReady || !oppReady) return;
+    // Собрать партию из обоих скрытых выборов.
+    buildGameFromSetup();
+    net.send({ t: MSG.START, state: game.toJSON() });
+    beginPlay();
+  }
+
+  // Хост: построить партию на основе своего (myColor) и гостевого (oppSetup) выбора.
+  function buildGameFromSetup() {
+    game = new Game();
+    const hostColor = myColor;      // хост играет своим цветом
+    const guestColor = opposite(hostColor);
+    // свой выбор
+    game.assignRole(hostColor, ROLES.MINER, mySetup.minerId);
+    game.assignRole(hostColor, ROLES.SAPPER, mySetup.sapperId);
+    game.placeMineSetup(hostColor, mySetup.mineSquare.file, mySetup.mineSquare.rank);
+    // выбор гостя
+    if (oppSetup) {
+      game.assignRole(guestColor, ROLES.MINER, oppSetup.minerId);
+      game.assignRole(guestColor, ROLES.SAPPER, oppSetup.sapperId);
+      game.placeMineSetup(guestColor, oppSetup.mine.file, oppSetup.mine.rank);
+    }
+    game.turn = WHITE;
+  }
+
+  // ================= Старт игры =================
+  function beginPlay() {
+    phase = "playing";
+    clearSelection();
+    refreshLog();
+    refreshStatus();
+    renderBoard();
+    maybeAIMove();
   }
 
   function getSidePieces(color) {
@@ -112,16 +198,16 @@
   }
 
   function showPicker(opts) {
-    const pieces = getSidePieces(opts.side);
+    const pieces = getSidePieces(opts.side).filter(it => !opts.showOnlyMine || it.piece.color === opts.side);
     let html = `<h3>${opts.title}</h3><div class="sub">${opts.sub}</div>`;
     html += `<div class="choiceGrid">`;
     for (const it of pieces) {
-      const glyph = GLYPH[opts.side][it.piece.type];
       const label = COL[it.file] + ROW[it.rank];
       const roleTag = it.piece.role ? (it.piece.role === ROLES.MINER ? "· минёр" : "· сапёр") : "";
+      const svg = pieceSvg(opts.side, it.piece.type);
       html += `<div class="pcell" data-id="${it.piece.id}">` +
         `<div class="pname">${NAME[it.piece.type]} ${label}${roleTag}</div>` +
-        `<div class="glyph ${opts.side}">${glyph}</div></div>`;
+        `<div class="svgcell ${opts.side}">${svg}</div></div>`;
     }
     html += `</div>`;
     choiceCard.innerHTML = html;
@@ -164,13 +250,6 @@
     });
   }
 
-  function beginPlay() {
-    phase = "playing";
-    refreshStatus();
-    renderBoard();
-    maybeAIMove();
-  }
-
   // ================= Статус / журнал =================
   function setStatus(main, side) {
     statusText.textContent = main;
@@ -182,8 +261,14 @@
   }
 
   function refreshStatus() {
+    if (phase === "lobby") {
+      setStatus("Онлайн-шахматы", "Создайте комнату или подключитесь по коду");
+      return;
+    }
     if (phase === "setup") {
-      setStatus("Подготовка", `${SIDE_NAME[setup.side]} настраивают`);
+      const side = myColor ? SIDE_NAME[myColor] : "";
+      const wait = oppReady ? "Соперник готов" : "Ожидаем готовности соперника";
+      setStatus(iAmReady ? "\u2713 Вы готовы" : "Выбор ролей", side ? side + " · " + wait : wait);
       return;
     }
     if (phase === "over") {
@@ -238,11 +323,16 @@
         if (p) {
           const piece = document.createElement("div");
           piece.className = "piece " + p.color;
-          const glyph = document.createElement("span");
-          glyph.className = "glyph";
-          glyph.textContent = GLYPH[p.color][p.type];
-          piece.appendChild(glyph);
-          if (p.role) {
+          const svg = pieceSvg(p.color, p.type);
+          if (svg) piece.innerHTML = svg;
+          else {
+            const glyph = document.createElement("span");
+            glyph.className = "glyph";
+            glyph.textContent = GLYPH[p.color][p.type];
+            piece.appendChild(glyph);
+          }
+          // Роль (минёр/сапёр) видна только её владельцу (в онлайн-режиме скрыта от соперника).
+          if (p.role && (!online || myColor === p.color)) {
             const badge = document.createElement("span");
             badge.className = "badge " + p.role;
             badge.textContent = p.role === ROLES.MINER ? "М" : "С";
@@ -251,9 +341,9 @@
           sq.appendChild(piece);
         }
 
-        // мина: видна обеим сторонам (граница известна всем). armed vs disarmed.
+        // Мина видна только её владельцу (в онлайн-режиме скрыта от соперника).
         const mine = game.mineAt(f, r);
-        if (mine) {
+        if (mine && (!online || mine.owner === myColor)) {
           const mEl = document.createElement("div");
           mEl.className = "mine " + (mine.armed ? "armed" : "disarmed");
           mEl.innerHTML = `<span class="glyph mine">\uD83D\uDCA3</span>`;
@@ -417,8 +507,7 @@
   // ================= Онлайн-режим (P2P через PeerJS) =================
   const NetClass = window.ChessNet ? window.ChessNet.Net : null;
   const MSG = window.ChessNet ? window.ChessNet.MSG : null;
-  let online = false;            // активен ли сетевой матч
-  let mySetup = null;            // {color, minerId, sapperId, mineSquare:{file,rank}}
+  let online = false;
 
   function netReady() { return online && net && net.connected; }
 
@@ -442,11 +531,11 @@
       return;
     }
     box.innerHTML = `
-      <div class="row">Режим: <b>${netRole === "host" ? "хост (белые)" : "гость (чёрные)"}</b></div>
+      <div class="row">Режим: <b>${netRole === "host" ? "хост" : "гость"}</b> · Вы играете <b style="color:${myColor === WHITE ? "#f5f0e6" : "#555"}">${SIDE_NAME[myColor]}</b></div>
       ${netRole === "host" ? `<div class="row">Код комнаты:<br><span class="roomCode">${netPeerId}</span></div>` : ""}
       <div class="row"><button id="btnDisconnect">Отключиться</button></div>`;
     const bd = document.getElementById("btnDisconnect");
-    if (bd) bd.addEventListener("click", () => { disconnect(); startSetup(); });
+    if (bd) bd.addEventListener("click", () => { disconnect(); showLobby(); });
   }
 
   function setNetStatus(msg, cls) {
@@ -459,18 +548,26 @@
     net = new NetClass();
     netRole = "host";
     online = true;
-    myColor = WHITE;
+    // Цвет определяется случайно при создании комнаты.
+    myColor = Math.random() < 0.5 ? WHITE : BLACK;
     netPeerId = net.peerId;
     net.on("ready", (e) => { netPeerId = e.id; setNetStatus("Комната создана: " + e.id, "netStatusOk"); renderNetPanel(); });
-    net.on("peer-connected", () => { setNetStatus("Соперник подключился", "netStatusOk"); startOnlineSetup(); });
+    net.on("peer-connected", () => {
+      setNetStatus("Соперник подключился", "netStatusOk");
+      // Сообщаем гостю распределение цветов.
+      net.send({ t: MSG.COLOR, hostColor: myColor, guestColor: opposite(myColor) });
+      startOwnSetup();
+    });
     net.on("peer-left", () => { setNetStatus("Соперник отключился", "netStatusErr"); });
     net.on("error", (e) => { setNetStatus("Ошибка: " + (e.message || e.code), "netStatusErr"); });
-    net.on("setup", (d) => handleGuestSetup(d));
+    net.on("setup", (d) => handleSetup(d));
+    net.on("peer-ready", (d) => { oppReady = true; refreshStatus(); if (iAmReady) tryStartGame(); });
     net.on("move", (d) => handleRemoteMove(d));
-    net.on("undo", (d) => { /* хост применяет undo только по своей воле; в онлайн-режиме отмена отключена */ });
     net.on("hello", () => {});
+    net.on("color", () => {});
     net.startHost();
     renderNetPanel();
+    setStatus("Создание комнаты", "Ожидаем соперника…");
   }
 
   function startOnlineGuest(code) {
@@ -478,110 +575,34 @@
     net = new NetClass();
     netRole = "guest";
     online = true;
-    myColor = BLACK;
     netPeerId = code;
-    net.on("connected", () => { setNetStatus("Подключено. Настраивайте чёрных.", "netStatusOk"); startOnlineSetup(); });
+    net.on("connected", () => { setNetStatus("Подключено. Ждём распределение цветов…", "netStatusOk"); });
     net.on("error", (e) => { setNetStatus("Ошибка: " + (e.message || e.code), "netStatusErr"); });
     net.on("peer-left", () => { setNetStatus("Хост отключился", "netStatusErr"); });
+    net.on("color", (d) => {
+      myColor = d.guestColor;
+      renderNetPanel();
+      startOwnSetup();
+    });
+    net.on("setup", (d) => { oppSetup = d; });
     net.on("state", (d) => { applyRemoteState(d); });
     net.on("start", (d) => { applyRemoteState(d); });
     net.startGuest(code);
     renderNetPanel();
+    setStatus("Подключение", "Соединяемся с комнатой…");
   }
 
-  // Настройка только своей стороны в онлайн-режиме.
-  function startOnlineSetup() {
-    mySetup = { color: myColor, minerId: null, sapperId: null, mineSquare: null };
-    phase = "setup";
-    setStatus("Онлайн-подготовка", `${SIDE_NAME[myColor]} выбирают минёра`);
-    // очистить доску для выбора без чужой стороны? Обе стороны видят стандартную доску.
-    renderBoard();
-    onlineSetupStage = "miner";
-    onlineSetupPickMiner();
-  }
-
-  let onlineSetupStage = "miner";
-
-  function onlineSetupPickMiner() {
-    const side = myColor;
-    showPicker({
-      title: `${SIDE_NAME[side]} — выберите фигуру`,
-      sub: "Кто будет минёром? Минёр активирует свою мину, дойдя до неё.",
-      side: side,
-      onPick: (id) => {
-        mySetup.minerId = id;
-        onlineSetupStage = "sapper";
-        onlineSetupPickSapper();
-      },
-    });
-  }
-
-  function onlineSetupPickSapper() {
-    const side = myColor;
-    showPicker({
-      title: `${SIDE_NAME[side]} — выберите фигуру`,
-      sub: "Кто будет сапёром? Сапёр обезвреживает чужую активированную мину, встав на неё.",
-      side: side,
-      onPick: (id) => {
-        mySetup.sapperId = id;
-        onlineSetupStage = "mineSquare";
-        onlineSetupPickMine();
-      },
-    });
-  }
-
-  function onlineSetupPickMine() {
-    const side = myColor;
-    showMineSquarePicker(side, (f, r) => {
-      mySetup.mineSquare = { file: f, rank: r };
-      choiceOverlay.classList.remove("open");
-      if (netRole === "host") {
-        // Уже готовы белые. Отправляем гостю сообщение, что пора настраивать чёрных.
-        net.send({ t: MSG.SETUP, role: "request" });
-        setStatus("Онлайн-подготовка", "Ожидаем настройку чёрных…");
-      } else {
-        net.send({ t: MSG.SETUP, color: myColor, minerId: mySetup.minerId, sapperId: mySetup.sapperId, mine: mySetup.mineSquare });
-        setStatus("Онлайн-подготовка", "Настройка отправлена. Ждём хост…");
-      }
-    });
-  }
-
-  // Хост принимает настройку гостя (чёрные) и собирает партию.
-  function handleGuestSetup(d) {
+  // Хост получает выбор гостя (скрытый) и отмечает, что тот готов, если пришёл SETUP+READY.
+  function handleSetup(d) {
     if (netRole !== "host") return;
-    guestSetup = d;
-    // Собрать игру вручную на доске хоста.
-    buildGameFromSetup();
-    // Отправить итоговое состояние гостю.
-    net.send({ t: MSG.START, state: game.toJSON(), colors: { white: WHITE, black: BLACK }, myColor: BLACK });
-    beginPlay();
-  }
-
-  // Хост: построить партию на основе своей (белые) и гостевой (чёрные) настройки.
-  function buildGameFromSetup() {
-    game = new Game();
-    // белые (хост)
-    game.assignRole(WHITE, ROLES.MINER, mySetup.minerId);
-    game.assignRole(WHITE, ROLES.SAPPER, mySetup.sapperId);
-    game.placeMineSetup(WHITE, mySetup.mineSquare.file, mySetup.mineSquare.rank);
-    // чёрные (гость)
-    if (guestSetup) {
-      game.assignRole(BLACK, ROLES.MINER, guestSetup.minerId);
-      game.assignRole(BLACK, ROLES.SAPPER, guestSetup.sapperId);
-      game.placeMineSetup(BLACK, guestSetup.mine.file, guestSetup.mine.rank);
-    }
-    phase = "setup";
+    oppSetup = d;
   }
 
   // Гость применяет стартовое состояние от хоста.
   function applyRemoteState(d) {
     if (!d || !d.state) return;
     game = Game.fromJSON(d.state);
-    if (game.status === "over") {
-      phase = "over";
-    } else {
-      phase = "playing";
-    }
+    phase = game.status === "over" ? "over" : "playing";
     clearSelection();
     refreshLog();
     refreshStatus();
@@ -605,16 +626,6 @@
     net.send({ t: MSG.STATE, state: game.toJSON() });
   }
 
-  // После локального хода (хост или гость) — синхронизируем.
-  function syncAfterLocalMove() {
-    if (!netReady()) return;
-    if (netRole === "host") {
-      net.send({ t: MSG.STATE, state: game.toJSON() });
-    } else {
-      // гость уже отправил ход через sendMove; состояние придёт от хоста
-    }
-  }
-
   function disconnect() {
     if (net) net.close();
     net = null;
@@ -622,18 +633,32 @@
     netRole = null;
     myColor = null;
     mySetup = null;
-    guestSetup = null;
+    oppSetup = null;
+    oppReady = false;
+    iAmReady = false;
     renderNetPanel();
   }
 
   const btnMultiplayer = document.getElementById("btnMultiplayer");
-  if (btnMultiplayer) btnMultiplayer.addEventListener("click", () => renderNetPanel());
+  if (btnMultiplayer) btnMultiplayer.addEventListener("click", () => { disconnect(); showLobby(); });
 
   // ================= Инициализация =================
-  btnNewGame.addEventListener("click", () => startSetup());
-  btnUndo.addEventListener("click", undo);
+  function initControls() {
+    btnNewGame.addEventListener("click", () => { disconnect(); startLocalTwoPlayer(); });
+    btnUndo.addEventListener("click", undo);
+    setupSideToggle();
+  }
 
-  setupSideToggle();
+  // Локальная партия (двое на одном экране) без сети — «Новая партия».
+  function startLocalTwoPlayer() {
+    game = new Game();
+    myColor = WHITE; // для локальной игры показываем белых как «своих» сверху
+    phase = "playing";
+    selected = null; legalTargets = [];
+    refreshLog(); refreshStatus(); renderBoard();
+    maybeAIMove();
+  }
+
   function setupSideToggle() {
     const box = document.getElementById("controls");
     const btnAI = document.createElement("button");
@@ -647,5 +672,6 @@
     box.appendChild(btnAI);
   }
 
-  startSetup();
+  initControls();
+  showLobby();
 })();
